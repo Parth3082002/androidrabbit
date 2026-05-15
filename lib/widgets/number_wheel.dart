@@ -1,168 +1,153 @@
 import 'dart:math';
-import 'dart:ui';
+
 import 'package:flutter/material.dart';
 
 class NumberWheel extends StatefulWidget {
   final bool isSpinning;
   final int? result;
-  final Function(int) onSpinComplete;
+  final ValueChanged<int>? onSpinComplete;
 
   const NumberWheel({
     super.key,
     required this.isSpinning,
     required this.result,
-    required this.onSpinComplete,
+    this.onSpinComplete,
   });
 
   @override
-  State<NumberWheel> createState() =>
-      _NumberWheelState();
+  State<NumberWheel> createState() => _NumberWheelState();
 }
 
-class _NumberWheelState
-    extends State<NumberWheel>
+class _NumberWheelState extends State<NumberWheel>
     with SingleTickerProviderStateMixin {
-  late AnimationController controller;
+  late AnimationController _controller;
+  Animation<double>? _spin;
 
-  double currentAngle = 0;
-  double targetAngle = 0;
+  double _angle = 0;
+  bool _glowing = false;
 
-  bool glowing = false;
+  static const double segmentAngle = (pi * 2) / 10;
+  static const double twoPi = pi * 2;
 
-  static const totalSegments = 10;
-  static const segmentAngle =
-      (pi * 2) / totalSegments;
+  /// Angle so segment [result] is centered under the top pointer.
+  static double landingAngle(int result) =>
+      -(result + 0.5) * segmentAngle;
+
+  static double _norm2Pi(double x) => x - twoPi * ((x / twoPi).floor());
 
   @override
   void initState() {
     super.initState();
-
-    controller = AnimationController(
+    _controller = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 4),
-    );
+    )..addStatusListener(_onStatus);
+  }
 
-    controller.addListener(() {
-      setState(() {
-        currentAngle =
-            lerpDouble(
-              currentAngle,
-              targetAngle,
-              Curves.easeOutQuart.transform(
-                controller.value,
-              ),
-            ) ??
-            currentAngle;
-      });
+  void _onStatus(AnimationStatus status) {
+    if (status != AnimationStatus.completed) return;
+    final r = widget.result;
+    if (r == null) return;
+    setState(() {
+      _angle = landingAngle(r);
+      _glowing = true;
     });
-
-    controller.addStatusListener((status) {
-      if (status ==
-          AnimationStatus.completed) {
-        setState(() {
-          glowing = true;
-        });
-
-        widget.onSpinComplete(
-          widget.result!,
-        );
-      }
-    });
+    widget.onSpinComplete?.call(r);
   }
 
   @override
-  void didUpdateWidget(
-      covariant NumberWheel oldWidget) {
+  void didUpdateWidget(covariant NumberWheel oldWidget) {
     super.didUpdateWidget(oldWidget);
-
-    if (widget.isSpinning &&
-        widget.result != null) {
-      startSpin(widget.result!);
+    final shouldStart = widget.isSpinning &&
+        widget.result != null &&
+        (!oldWidget.isSpinning || oldWidget.result != widget.result);
+    if (shouldStart) {
+      _startSpin(widget.result!);
     }
   }
 
-  void startSpin(int result) {
-    final randomOffset =
-        (Random().nextDouble() - 0.5) *
-            segmentAngle *
-            0.4;
+  void _startSpin(int result) {
+    _glowing = false;
 
-    final baseTarget =
-        -(result * segmentAngle +
-                segmentAngle / 2) +
-            randomOffset;
+    final begin = _angle;
+    final landing = landingAngle(result);
+    final beginN = _norm2Pi(begin);
+    final landingN = _norm2Pi(landing);
+    var delta = landingN - beginN;
+    if (delta < 0) delta += twoPi;
 
-    targetAngle =
-        currentAngle +
-        (6 * pi * 2) +
-        baseTarget.abs();
+    const fullTurns = 4;
+    final end = begin + fullTurns * twoPi + delta;
 
-    glowing = false;
+    _spin?.removeListener(_tick);
+    _controller.reset();
 
-    controller.reset();
-    controller.forward();
+    _spin = Tween<double>(begin: begin, end: end).animate(
+      CurvedAnimation(
+        parent: _controller,
+        curve: Curves.easeOutCubic,
+      ),
+    )..addListener(_tick);
+
+    _controller.forward();
+  }
+
+  void _tick() {
+    if (_spin == null) return;
+    setState(() => _angle = _spin!.value);
+  }
+
+  @override
+  void dispose() {
+    _spin?.removeListener(_tick);
+    _controller.removeStatusListener(_onStatus);
+    _controller.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return Stack(
       alignment: Alignment.center,
+      clipBehavior: Clip.none,
       children: [
         AnimatedContainer(
-          duration:
-              const Duration(
-                milliseconds: 400,
-              ),
-          width: 320,
-          height: 320,
+          duration: const Duration(milliseconds: 400),
+          width: 300,
+          height: 300,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            boxShadow: glowing
+            boxShadow: _glowing
                 ? [
                     BoxShadow(
-                      color: Colors.amber
-                          .withOpacity(0.8),
+                      color: Colors.amber.withValues(alpha: 0.8),
                       blurRadius: 40,
-                    )
+                    ),
                   ]
                 : [],
           ),
         ),
-
         CustomPaint(
-          size: const Size(
-            300,
-            300,
-          ),
+          size: const Size(230, 230),
           painter: WheelPainter(
-            angle: currentAngle,
-            glowing: glowing,
+            angle: _angle,
+            glowing: _glowing,
           ),
         ),
-
         Positioned(
           top: 0,
           child: Icon(
             Icons.arrow_drop_down,
             size: 40,
-            color: glowing
-                ? Colors.amber
-                : Colors.red,
+            color: _glowing ? Colors.amber : Colors.red,
           ),
         ),
       ],
     );
   }
-
-  @override
-  void dispose() {
-    controller.dispose();
-    super.dispose();
-  }
 }
 
-class WheelPainter
-    extends CustomPainter {
+class WheelPainter extends CustomPainter {
   final double angle;
   final bool glowing;
 
@@ -185,126 +170,69 @@ class WheelPainter
   ];
 
   @override
-  void paint(
-      Canvas canvas,
-      Size size) {
-    final center = Offset(
-      size.width / 2,
-      size.height / 2,
-    );
-
-    final radius =
-        size.width / 2;
-
-    final segmentAngle =
-        (2 * pi) / 10;
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = size.width / 2;
+    const segmentAngle = (2 * pi) / 10;
 
     for (int i = 0; i < 10; i++) {
-      final paint =
-          Paint()
-            ..color = colors[i];
-
-      final startAngle =
-          angle +
-          i * segmentAngle -
-          pi / 2;
+      final paint = Paint()..color = colors[i];
+      final startAngle = angle + i * segmentAngle - pi / 2;
 
       canvas.drawArc(
-        Rect.fromCircle(
-          center: center,
-          radius: radius,
-        ),
+        Rect.fromCircle(center: center, radius: radius),
         startAngle,
         segmentAngle,
         true,
         paint,
       );
 
-      final textPainter =
-          TextPainter(
-            text: TextSpan(
-              text: "$i",
-              style:
-                  const TextStyle(
-                    color:
-                        Colors.white,
-                    fontSize: 24,
-                    fontWeight:
-                        FontWeight.bold,
-                  ),
-            ),
-            textDirection:
-                TextDirection.ltr,
-          );
+      final textPainter = TextPainter(
+        text: TextSpan(
+          text: "$i",
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 24,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      );
 
       textPainter.layout();
 
-      final textAngle =
-          startAngle +
-          segmentAngle / 2;
-
-      final textOffset =
-          Offset(
-        center.dx +
-            cos(textAngle) *
-                (radius * 0.65) -
-            10,
-        center.dy +
-            sin(textAngle) *
-                (radius * 0.65) -
-            10,
+      final textAngle = startAngle + segmentAngle / 2;
+      final textOffset = Offset(
+        center.dx + cos(textAngle) * (radius * 0.65) - 10,
+        center.dy + sin(textAngle) * (radius * 0.65) - 10,
       );
 
-      textPainter.paint(
-        canvas,
-        textOffset,
-      );
+      textPainter.paint(canvas, textOffset);
     }
 
-    final borderPaint =
-        Paint()
-          ..style =
-              PaintingStyle.stroke
-          ..strokeWidth = 6
-          ..color = Colors.amber;
+    final borderPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 6
+      ..color = Colors.amber;
 
-    canvas.drawCircle(
-      center,
-      radius,
-      borderPaint,
-    );
+    canvas.drawCircle(center, radius, borderPaint);
 
     for (int i = 0; i < 30; i++) {
-      final bulbAngle =
-          (i / 30) * pi * 2;
-
-      final bulbOffset =
-          Offset(
-        center.dx +
-            cos(bulbAngle) *
-                (radius + 8),
-        center.dy +
-            sin(bulbAngle) *
-                (radius + 8),
+      final bulbAngle = (i / 30) * pi * 2;
+      final bulbOffset = Offset(
+        center.dx + cos(bulbAngle) * (radius + 8),
+        center.dy + sin(bulbAngle) * (radius + 8),
       );
 
-      final bulbPaint =
-          Paint()
-            ..color = i % 2 == 0
-                ? Colors.amber
-                : Colors.orange;
+      final bulbPaint = Paint()
+        ..color = i % 2 == 0 ? Colors.amber : Colors.orange;
 
-      canvas.drawCircle(
-        bulbOffset,
-        glowing ? 5 : 3,
-        bulbPaint,
-      );
+      canvas.drawCircle(bulbOffset, glowing ? 5 : 3, bulbPaint);
     }
   }
 
   @override
-  bool shouldRepaint(
-      covariant CustomPainter oldDelegate) {
-    return true;
+  bool shouldRepaint(covariant WheelPainter oldDelegate) {
+    return oldDelegate.angle != angle || oldDelegate.glowing != glowing;
   }
 }
